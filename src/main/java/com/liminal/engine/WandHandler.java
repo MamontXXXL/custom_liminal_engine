@@ -160,6 +160,60 @@ public class WandHandler {
             }
         });
     }
+    // ---------- Углы области ----------
+
+    private static void setCorner(ServerPlayer player, BlockPos pos, boolean first) {
+        Selection s = selectionFor(player);
+        if (first) {
+            s.pos1 = pos.immutable();
+        } else {
+            s.pos2 = pos.immutable();
+        }
+        // Новая область: старые стыки и подсветку убираем
+        s.target = null;
+        clearConnector(s);
+
+        String text = (first ? "Первый" : "Второй") + " угол: " + pos.getX() + " " + pos.getY() + " " + pos.getZ();
+        if (s.pos1 != null && s.pos2 != null) {
+            BoundingBox box = BoundingBox.fromCorners(s.pos1, s.pos2);
+            text += " | область " + box.getXSpan() + "x" + box.getYSpan() + "x" + box.getZSpan()
+                    + (box.getXSpan() == box.getZSpan() ? " (квадрат, подходит для генератора)" : " (не квадрат в плане)");
+        }
+        player.displayClientMessage(Component.literal(text), true);
+    }
+
+    // ---------- Углы стыка ----------
+
+    private static void setConnectorCorner(ServerPlayer player, BlockPos pos, boolean first) {
+        Selection s = selectionFor(player);
+        if (s.target == null || s.pos1 == null || s.pos2 == null) {
+            player.displayClientMessage(Component.literal(
+                    "Сначала сохрани модуль (/liminal save имя) или открой сохранённый (/liminal edit имя)"), true);
+            return;
+        }
+        if (first) {
+            s.connA = pos.immutable();
+        } else {
+            s.connB = pos.immutable();
+        }
+        s.pending = null;
+
+        if (s.connA == null || s.connB == null) {
+            player.displayClientMessage(Component.literal(
+                    (first ? "Первый" : "Второй") + " угол стыка отмечен, отметь " + (first ? "второй (ПКМ)" : "первый (ЛКМ)")), true);
+            return;
+        }
+
+        String error = computePending(s);
+        if (error != null) {
+            player.displayClientMessage(Component.literal(error), true);
+            return;
+        }
+        player.displayClientMessage(LiminalCommands.pendingPanel(s.pending), false);
+    }
+
+    private static void setCorner(ServerPlayer serverPlayer, BlockPos pos, boolean b) {
+    }
 
     // ---------- Углы области ----------
 
