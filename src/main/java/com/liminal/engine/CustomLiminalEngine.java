@@ -21,6 +21,7 @@ public class CustomLiminalEngine implements ModInitializer {
 		// However, some things (like resources) may still be uninitialized.
 		// Proceed with mild caution.
 		LiminalCommands.register();
+		WandHandler.register();
 		LOGGER.info("Hello Fabric world!");
 	}
 
