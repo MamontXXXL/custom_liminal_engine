@@ -13,6 +13,9 @@ import java.util.Random;
  */
 public final class GridGenerator {
 
+    // Слово в правилах: стык с правилом "<id> any <вес>" может смотреть на что угодно
+    private static final String ANY = "any";
+
     public record Piece(String name, List<Connector> connectors, boolean allowRotation, int weight) {}
 
     /** rotation = число поворотов на 90° по часовой стрелке (0..3). */
@@ -90,7 +93,7 @@ public final class GridGenerator {
      * Насколько две смежные грани подходят друг другу: 0 = не стыкуются, иначе вес.
      * Пустые грани (стена к стене) стыкуются с весом 1.
      */
-    private double faceWeight(List<Connector> a, List<Connector> b) {
+    private double strictFaceWeight(List<Connector> a, List<Connector> b) {
         if (a.size() != b.size()) {
             return 0;
         }
@@ -176,5 +179,33 @@ public final class GridGenerator {
         }
         chosen[index] = null;
         return false;
+    }
+
+    /**
+     * Вес стыковки двух граней. Сначала строгое совпадение; если его нет, работает правило
+     * «открытых» стыков: стык, для которого задано /liminal link <id> any <вес>,
+     * может смотреть на стену или на стык другой формы.
+     */
+    private double faceWeight(List<Connector> a, List<Connector> b) {
+        double strict = strictFaceWeight(a, b);
+        if (strict > 0) {
+            return strict;
+        }
+        return Math.max(openWeight(a), openWeight(b));
+    }
+
+    private double openWeight(List<Connector> face) {
+        if (face.isEmpty()) {
+            return 0;
+        }
+        double weight = 1.0;
+        for (Connector c : face) {
+            int link = rules.weight(c.id, ANY);
+            if (link <= 0) {
+                return 0;
+            }
+            weight *= (double) link / SocketRules.DEFAULT_SELF_WEIGHT;
+        }
+        return weight;
     }
 }

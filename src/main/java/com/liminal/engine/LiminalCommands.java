@@ -1,5 +1,18 @@
 package com.liminal.engine;
 
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
+import com.liminal.engine.core.LevelConfig;
+import com.liminal.engine.core.Packs;
+import com.liminal.engine.core.GrowthGenerator;
+import com.liminal.engine.core.Settings;
+import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.commands.arguments.blocks.BlockInput;
+import net.minecraft.commands.arguments.blocks.BlockStateArgument;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import com.liminal.engine.core.Connector;
 import com.liminal.engine.core.GridGenerator;
 import com.liminal.engine.core.ModuleMeta;
@@ -77,7 +90,7 @@ public class LiminalCommands {
     }
 
     public static Path modulesDir() {
-        return liminalDir().resolve("modules");
+        return packDir().resolve("modules");
     }
 
     private static Path moduleFile(String name) {
@@ -89,11 +102,21 @@ public class LiminalCommands {
     }
 
     private static Path rulesFile() {
-        return liminalDir().resolve("rules.json");
+        return packDir().resolve("rules.json");
     }
 
     private static Path importDir() {
         return liminalDir().resolve("import");
+    }
+    
+     private static String activePack = "default";
+
+    private static Path packDir() {
+        return Packs.packDir(liminalDir(), activePack);
+    }
+
+    private static Path levelFile() {
+        return packDir().resolve("level.json");
     }
 
     // ---------- Работа с файлами модулей ----------
@@ -167,8 +190,14 @@ public class LiminalCommands {
     // ---------- Дерево команд ----------
 
     public static void register() {
+        try {
+            Packs.migrate(liminalDir());
+            activePack = Settings.load(settingsFile()).activePack;
+        } catch (IOException e) {
+            CustomLiminalEngine.LOGGER.error("Не удалось подготовить папку паков", e);
+        }
         CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) ->
-            dispatcher.register(buildRoot())
+            dispatcher.register(buildRoot(registryAccess))
         );
     }
 
@@ -184,7 +213,7 @@ public class LiminalCommands {
         return Commands.argument("index", IntegerArgumentType.integer(1, ModuleMeta.MAX_CONNECTORS));
     }
 
-    private static LiteralArgumentBuilder<CommandSourceStack> buildRoot() {
+    private static LiteralArgumentBuilder<CommandSourceStack> buildRoot(CommandBuildContext buildContext) {
         return Commands.literal("liminal")
             // /liminal save <имя>  (область берётся из жезла)
             .then(Commands.literal("save")
@@ -247,6 +276,34 @@ public class LiminalCommands {
                     .then(wordArg("b").executes(LiminalCommands::unlink))))
             // /liminal rules
             .then(Commands.literal("rules").executes(LiminalCommands::rules))
+            // /liminal dim set <слот> <пак> | list
+            .then(Commands.literal("dim")
+                .then(Commands.literal("set")
+                    .then(wordArg("slot").suggests(SLOT_NAMES)
+                        .then(wordArg("pack").suggests(PACK_NAMES).executes(LiminalCommands::dimSet))))
+                .then(Commands.literal("list").executes(LiminalCommands::dimList)))
+            // /liminal go <слот>
+            .then(Commands.literal("go")
+                .then(wordArg("slot").suggests(SLOT_NAMES).executes(LiminalCommands::go)))
+            // /liminal pack list | use <пак> | create <пак>
+            .then(Commands.literal("pack")
+                .then(Commands.literal("list").executes(LiminalCommands::packList))
+                .then(Commands.literal("use")
+                    .then(wordArg("pack").suggests(PACK_NAMES).executes(LiminalCommands::packUse)))
+                .then(Commands.literal("create")
+                    .then(wordArg("pack").executes(LiminalCommands::packCreate))))
+            // /liminal filler <блок>
+            .then(Commands.literal("filler")
+                .then(Commands.argument("block", BlockStateArgument.block(buildContext))
+                    .executes(LiminalCommands::filler)))
+            // /liminal grow <число модулей> [стартовый модуль [seed]]
+            .then(Commands.literal("grow")
+                .then(Commands.argument("count", IntegerArgumentType.integer(1, MAX_GROW))
+                    .executes(LiminalCommands::growRandom)
+                    .then(Commands.argument("start", StringArgumentType.word()).suggests(MODULE_NAMES)
+                        .executes(LiminalCommands::growStart)
+                        .then(Commands.argument("seed", LongArgumentType.longArg())
+                            .executes(LiminalCommands::growSeeded)))))
             // /liminal generate <ширина> <глубина> [seed | open]
             .then(Commands.literal("generate")
                 .then(Commands.argument("width", IntegerArgumentType.integer(1, MAX_GRID))
@@ -872,5 +929,293 @@ public class LiminalCommands {
             .withStyle(ChatFormatting.GRAY));
 
         source.sendSuccess(() -> text, false);
+    }
+    // ---------- Свободный рост ----------
+
+    private static final int MAX_GROW = 300;
+    private static final long MAX_FILL_VOLUME = 4_000_000L;
+
+    private static Path settingsFile() {
+        return liminalDir().resolve("settings.json");
+    }
+
+    private static int filler(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        BlockInput input = BlockStateArgument.getBlock(ctx, "block");
+        String id = BuiltInRegistries.BLOCK.getKey(input.getState().getBlock()).toString();
+        try {
+            LevelConfig config = LevelConfig.load(levelFile());
+            config.filler = id;
+            config.save(levelFile());
+        } catch (IOException e) {
+            return fail(source, "Не удалось сохранить настройки: " + e.getMessage());
+        }
+        ok(source, "Заполнитель пустот: " + id);
+        return 1;
+    }
+
+    private static int growRandom(CommandContext<CommandSourceStack> ctx) {
+        return grow(ctx, new Random().nextLong(), null);
+    }
+
+    private static int growStart(CommandContext<CommandSourceStack> ctx) {
+        return grow(ctx, new Random().nextLong(), StringArgumentType.getString(ctx, "start"));
+    }
+
+    private static int growSeeded(CommandContext<CommandSourceStack> ctx) {
+        return grow(ctx, LongArgumentType.getLong(ctx, "seed"), StringArgumentType.getString(ctx, "start"));
+    }
+
+    private static int grow(CommandContext<CommandSourceStack> ctx, long seed, String startName) {
+        CommandSourceStack source = ctx.getSource();
+        ServerLevel level = source.getLevel();
+        int count = IntegerArgumentType.getInteger(ctx, "count");
+
+        try {
+            SocketRules rules = SocketRules.load(rulesFile());
+
+            List<GrowthGenerator.Piece> pieces = new ArrayList<>();
+            for (String name : moduleNames()) {
+                ModuleMeta m = metaFor(name);
+                pieces.add(new GrowthGenerator.Piece(
+                    name, m.sizeX, m.sizeY, m.sizeZ, m.connectors, m.allowRotation, m.weight));
+            }
+            if (startName != null && pieces.stream().noneMatch(p -> p.name().equals(startName))) {
+                return fail(source, "Модуль '" + startName + "' не найден");
+            }
+
+            GrowthGenerator.Result result = GrowthGenerator.grow(pieces, rules, startName, count, new Random(seed));
+            if (result == null) {
+                return fail(source, "Не с чего начинать: нужен модуль хотя бы с одним стыком (/liminal menu имя)");
+            }
+            List<GrowthGenerator.Placement> placements = result.placements();
+
+            // Общая коробка всей структуры (координаты относительно стартового модуля)
+            int minX = Integer.MAX_VALUE;
+            int minY = Integer.MAX_VALUE;
+            int minZ = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
+            int maxY = Integer.MIN_VALUE;
+            int maxZ = Integer.MIN_VALUE;
+            for (GrowthGenerator.Placement p : placements) {
+                minX = Math.min(minX, p.x());
+                minY = Math.min(minY, p.y());
+                minZ = Math.min(minZ, p.z());
+                maxX = Math.max(maxX, p.x() + p.dx());
+                maxY = Math.max(maxY, p.y() + p.dy());
+                maxZ = Math.max(maxZ, p.z() + p.dz());
+            }
+            BlockPos base = BlockPos.containing(source.getPosition());
+            BlockPos origin = base.offset(minX, minY, minZ);
+            Vec3i size = new Vec3i(maxX - minX, maxY - minY, maxZ - minZ);
+
+            // Запоминаем, что было на этом месте, чтобы /liminal undo мог вернуть
+            StructureTemplate backup = UndoManager.capture(level, origin, size);
+
+            // Ставим модули. Повёрнутую структуру нужно сдвинуть, потому что она вращается вокруг своего угла
+            Map<String, StructureTemplate> templates = new HashMap<>();
+            for (GrowthGenerator.Placement p : placements) {
+                StructureTemplate template = templates.get(p.name());
+                if (template == null) {
+                    template = readModule(p.name()).template();
+                    templates.put(p.name(), template);
+                }
+                Vec3i s = template.getSize();
+                int rot = p.rotation();
+                int shiftX = rot == 1 ? s.getZ() - 1 : (rot == 2 ? s.getX() - 1 : 0);
+                int shiftZ = rot == 2 ? s.getZ() - 1 : (rot == 3 ? s.getX() - 1 : 0);
+                BlockPos pos = base.offset(p.x() + shiftX, p.y(), p.z() + shiftZ);
+                StructurePlaceSettings settings = new StructurePlaceSettings().setRotation(ROTATIONS[rot]);
+                template.placeInWorld(level, pos, pos, settings, level.getRandom(), Block.UPDATE_CLIENTS);
+            }
+
+            long filled = fillVoids(level, base, placements, minX, minY, minZ, size);
+
+            UndoManager.pushBlocks(source, "рост структуры (" + placements.size() + " модулей)",
+                level, origin, size, backup);
+
+            ok(source, "Выросло " + placements.size() + " из " + count + " модулей, тупиков: " + result.deadEnds()
+                + ", seed " + seed
+                + (filled >= 0 ? ", заполнено пустот: " + filled + " блоков" : ", пустоты не заполнены (область слишком большая)"));
+            return placements.size();
+        } catch (IOException e) {
+            return fail(source, "Ошибка: " + e.getMessage());
+        }
+    }
+
+    // Заполняет блоками всё свободное место внутри коробки структуры; возвращает число блоков или -1
+    private static long fillVoids(ServerLevel level, BlockPos base, List<GrowthGenerator.Placement> placements,
+                                  int minX, int minY, int minZ, Vec3i size) throws IOException {
+        long volume = (long) size.getX() * size.getY() * size.getZ();
+        if (volume > MAX_FILL_VOLUME) {
+            return -1;
+        }
+
+        LevelConfig config = LevelConfig.load(levelFile());
+        Identifier id = Identifier.tryParse(config.filler);
+        Block block = id == null ? Blocks.STONE : BuiltInRegistries.BLOCK.getOptional(id).orElse(Blocks.STONE);
+        BlockState state = block.defaultBlockState();
+
+        int sx = size.getX();
+        int sy = size.getY();
+        int sz = size.getZ();
+        boolean[] occupied = new boolean[(int) volume];
+        for (GrowthGenerator.Placement p : placements) {
+            for (int x = p.x(); x < p.x() + p.dx(); x++) {
+                for (int y = p.y(); y < p.y() + p.dy(); y++) {
+                    for (int z = p.z(); z < p.z() + p.dz(); z++) {
+                        occupied[((x - minX) * sy + (y - minY)) * sz + (z - minZ)] = true;
+                    }
+                }
+            }
+        }
+
+        long filled = 0;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int x = 0; x < sx; x++) {
+            for (int y = 0; y < sy; y++) {
+                for (int z = 0; z < sz; z++) {
+                    if (!occupied[(x * sy + y) * sz + z]) {
+                        pos.set(base.getX() + minX + x, base.getY() + minY + y, base.getZ() + minZ + z);
+                        level.setBlock(pos, state, Block.UPDATE_CLIENTS);
+                        filled++;
+                    }
+                }
+            }
+        }
+        return filled;
+    }
+    // ---------- Паки ----------
+
+    private static final SuggestionProvider<CommandSourceStack> PACK_NAMES = (ctx, builder) -> {
+        try {
+            return SharedSuggestionProvider.suggest(Packs.list(liminalDir()), builder);
+        } catch (IOException e) {
+            return builder.buildFuture();
+        }
+    };
+
+    private static int packList(CommandContext<CommandSourceStack> ctx) {
+        try {
+            List<String> names = new ArrayList<>();
+            for (String name : Packs.list(liminalDir())) {
+                names.add(name.equals(activePack) ? name + " (активный)" : name);
+            }
+            ok(ctx.getSource(), "Паки: " + String.join(", ", names));
+            return names.size();
+        } catch (IOException e) {
+            return fail(ctx.getSource(), "Не удалось прочитать папку паков: " + e.getMessage());
+        }
+    }
+
+    private static int packUse(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String pack = StringArgumentType.getString(ctx, "pack");
+        if (!Files.isDirectory(Packs.packDir(liminalDir(), pack))) {
+            return fail(source, "Пака '" + pack + "' нет. Создай: /liminal pack create " + pack);
+        }
+        return selectPack(source, pack, "Активный пак: ");
+    }
+
+    private static int packCreate(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String pack = StringArgumentType.getString(ctx, "pack");
+        if (!Packs.validName(pack)) {
+            return fail(source, "Имя пака: только латиница, цифры и _ . -");
+        }
+        try {
+            Packs.create(liminalDir(), pack);
+        } catch (IOException e) {
+            return fail(source, "Не удалось создать пак: " + e.getMessage());
+        }
+        return selectPack(source, pack, "Пак создан и выбран: ");
+    }
+
+    private static int selectPack(CommandSourceStack source, String pack, String message) {
+        try {
+            Settings settings = Settings.load(settingsFile());
+            settings.activePack = pack;
+            settings.save(settingsFile());
+        } catch (IOException e) {
+            return fail(source, "Не удалось сохранить настройки: " + e.getMessage());
+        }
+        activePack = pack;
+        ok(source, message + pack + ". Теперь все команды работают с его модулями, правилами и заполнителем");
+        return 1;
+    }
+    // ---------- Измерения ----------
+
+    private static final List<String> SLOTS = List.of("level_1", "level_2", "level_3", "level_4");
+
+    private static final SuggestionProvider<CommandSourceStack> SLOT_NAMES =
+        (ctx, builder) -> SharedSuggestionProvider.suggest(SLOTS, builder);
+
+    private static int dimSet(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        String slot = StringArgumentType.getString(ctx, "slot");
+        String pack = StringArgumentType.getString(ctx, "pack");
+        if (!SLOTS.contains(slot)) {
+            return fail(source, "Слоты: " + String.join(", ", SLOTS));
+        }
+        if (!Files.isDirectory(Packs.packDir(liminalDir(), pack))) {
+            return fail(source, "Пака '" + pack + "' нет");
+        }
+        try {
+            Settings settings = Settings.load(settingsFile());
+            settings.dimensions.put(slot, pack);
+            settings.save(settingsFile());
+        } catch (IOException e) {
+            return fail(source, "Не удалось сохранить настройки: " + e.getMessage());
+        }
+        LevelManager.reset(slot);
+        ok(source, "Измерение " + slot + " теперь строится из пака '" + pack
+            + "'. Уже сгенерированные чанки не изменятся: для чистого результата используй новое измерение или мир");
+        return 1;
+    }
+
+    private static int dimList(CommandContext<CommandSourceStack> ctx) {
+        try {
+            Settings settings = Settings.load(settingsFile());
+            StringBuilder sb = new StringBuilder("Измерения:");
+            for (String slot : SLOTS) {
+                sb.append("\n  ").append(slot).append(" -> ").append(settings.dimensions.getOrDefault(slot, settings.activePack));
+            }
+            ok(ctx.getSource(), sb.toString());
+            return SLOTS.size();
+        } catch (IOException e) {
+            return fail(ctx.getSource(), "Не удалось прочитать настройки: " + e.getMessage());
+        }
+    }
+
+    private static int go(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        source.getPlayerOrException();
+        String slot = StringArgumentType.getString(ctx, "slot");
+        MinecraftServer server = source.getServer();
+
+        ServerLevel target = server.getLevel(ResourceKey.create(Registries.DIMENSION, CustomLiminalEngine.id(slot)));
+        if (target == null) {
+            return fail(source, "Измерения '" + slot + "' нет. Оно появляется только в мирах, созданных уже с модом");
+        }
+
+        BlockPos spawn;
+        try {
+            spawn = LevelManager.forSlot(slot).spawnPos();
+        } catch (IOException e) {
+            return fail(source, "Не удалось подготовить уровень: " + e.getMessage());
+        }
+
+        // Заранее генерируем чанки вокруг точки появления, чтобы игрок не упал в пустоту
+        int cx = spawn.getX() >> 4;
+        int cz = spawn.getZ() >> 4;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                target.getChunk(cx + dx, cz + dz);
+            }
+        }
+
+        server.getCommands().performPrefixedCommand(source, "execute in " + CustomLiminalEngine.MOD_ID + ":" + slot
+            + " run tp @s " + (spawn.getX() + 0.5) + " " + spawn.getY() + " " + (spawn.getZ() + 0.5));
+        return 1;
     }
 }

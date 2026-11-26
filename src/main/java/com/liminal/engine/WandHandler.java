@@ -212,9 +212,6 @@ public class WandHandler {
         player.displayClientMessage(LiminalCommands.pendingPanel(s.pending), false);
     }
 
-    private static void setCorner(ServerPlayer serverPlayer, BlockPos pos, boolean b) {
-    }
-
     // ---------- Углы области ----------
 
     // Превращает два угла в прямоугольник на грани области; возвращает текст ошибки или null.

@@ -1,5 +1,10 @@
 package com.liminal.engine;
 
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+
 import net.fabricmc.api.ModInitializer;
 
 import net.minecraft.resources.Identifier;
@@ -22,6 +27,15 @@ public class CustomLiminalEngine implements ModInitializer {
 		// Proceed with mild caution.
 		LiminalCommands.register();
 		WandHandler.register();
+       Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("level"), LiminalGenerator.CODEC);
+       ServerLifecycleEvents.SERVER_STARTING.register(LevelManager::onServerStart);
+       ServerLifecycleEvents.SERVER_STOPPING.register(server -> LevelManager.onServerStop());
+       ServerTickEvents.END_SERVER_TICK.register(server -> {
+           // раз в минуту сохраняем раскладку уровней
+           if (server.getTickCount() % 1200 == 0) {
+               LevelManager.saveAll();
+           }
+       });
 		LOGGER.info("Hello Fabric world!");
 	}
 
