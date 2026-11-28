@@ -3,7 +3,8 @@
 	"package": "com.liminal.engine.client.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"client": [
-		"ExampleClientMixin"
+		"ExampleClientMixin",
+		"BuiltInPackSourceMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -5,6 +5,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import com.liminal.engine.core.LevelConfig;
 import com.liminal.engine.core.Packs;
+import com.liminal.engine.core.ContentScanner;
 import com.liminal.engine.core.GrowthGenerator;
 import com.liminal.engine.core.Settings;
 import net.minecraft.commands.CommandBuildContext;
@@ -292,6 +293,8 @@ public class LiminalCommands {
                     .then(wordArg("pack").suggests(PACK_NAMES).executes(LiminalCommands::packUse)))
                 .then(Commands.literal("create")
                     .then(wordArg("pack").executes(LiminalCommands::packCreate))))
+            // /liminal content
+            .then(Commands.literal("content").executes(LiminalCommands::contentScan))
             // /liminal filler <блок>
             .then(Commands.literal("filler")
                 .then(Commands.argument("block", BlockStateArgument.block(buildContext))
@@ -1106,6 +1109,54 @@ public class LiminalCommands {
         } catch (IOException e) {
             return fail(ctx.getSource(), "Не удалось прочитать папку паков: " + e.getMessage());
         }
+    }
+
+    /** /liminal content: проверяет контент всех паков и показывает найденное и проблемы. */
+    private static int contentScan(CommandContext<CommandSourceStack> ctx) {
+        CommandSourceStack source = ctx.getSource();
+        List<String> names;
+        try {
+            names = Packs.list(liminalDir());
+        } catch (IOException e) {
+            return fail(source, "Не удалось прочитать папку паков: " + e.getMessage());
+        }
+        int packsWithContent = 0;
+        List<String> problems = new ArrayList<>();
+        for (String name : names) {
+            ContentScanner.Result r = ContentScanner.scan(Packs.packDir(liminalDir(), name));
+            if (!r.hasContent) {
+                continue;
+            }
+            packsWithContent++;
+            ok(source, "Пак " + name + " (" + r.namespace + "): блоков " + r.blocks + ", предметов " + r.items
+                + ", моделей " + r.models + ", текстур " + r.textures
+                + ", ошибок " + r.errors.size() + ", предупреждений " + r.warnings.size());
+            for (String e : r.errors) {
+                problems.add("[ошибка] " + name + ": " + e);
+            }
+            for (String w : r.warnings) {
+                problems.add("[внимание] " + name + ": " + w);
+            }
+        }
+        if (packsWithContent == 0) {
+            ok(source, "Паков с контентом нет. Нужен liminal/packs/<пак>/pack.json");
+            return 0;
+        }
+        for (String p : problems) {
+            CustomLiminalEngine.LOGGER.warn("content: " + p);
+        }
+        int shown = Math.min(problems.size(), 12);
+        for (int i = 0; i < shown; i++) {
+            if (problems.get(i).startsWith("[ошибка]")) {
+                fail(source, problems.get(i));
+            } else {
+                ok(source, problems.get(i));
+            }
+        }
+        if (problems.size() > shown) {
+            ok(source, "...и ещё " + (problems.size() - shown) + ", полный список в logs/latest.log");
+        }
+        return packsWithContent;
     }
 
     private static int packUse(CommandContext<CommandSourceStack> ctx) {

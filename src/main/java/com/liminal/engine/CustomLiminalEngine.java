@@ -26,6 +26,7 @@ public class CustomLiminalEngine implements ModInitializer {
 		// However, some things (like resources) may still be uninitialized.
 		// Proceed with mild caution.
 		LiminalCommands.register();
+		ContentLoader.register();
 		WandHandler.register();
        Registry.register(BuiltInRegistries.CHUNK_GENERATOR, id("level"), LiminalGenerator.CODEC);
        ServerLifecycleEvents.SERVER_STARTING.register(LevelManager::onServerStart);

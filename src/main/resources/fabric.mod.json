@@ -14,6 +14,7 @@
 	"license": "CC0-1.0",
 	"icon": "assets/custom_liminal_engine/icon.png",
 	"environment": "*",
+	"accessWidener": "custom_liminal_engine.accesswidener",
 	"entrypoints": {
 		"main": [
 			"com.liminal.engine.CustomLiminalEngine"
