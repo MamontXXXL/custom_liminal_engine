@@ -285,7 +285,7 @@ public class LiminalCommands {
                 .then(Commands.literal("list").executes(LiminalCommands::dimList)))
             // /liminal go <слот>
             .then(Commands.literal("go")
-                .then(wordArg("slot").suggests(SLOT_NAMES).executes(LiminalCommands::go)))
+                .then(wordArg("slot").suggests(GO_NAMES).executes(LiminalCommands::goLevel)))
             // /liminal pack list | use <пак> | create <пак>
             .then(Commands.literal("pack")
                 .then(Commands.literal("list").executes(LiminalCommands::packList))
@@ -1236,6 +1236,56 @@ public class LiminalCommands {
         } catch (IOException e) {
             return fail(ctx.getSource(), "Не удалось прочитать настройки: " + e.getMessage());
         }
+    }
+
+    private static final SuggestionProvider<CommandSourceStack> GO_NAMES = (ctx, builder) -> {
+        List<String> names = new java.util.ArrayList<>(SLOTS);
+        names.addAll(PackLevels.packNames());
+        return SharedSuggestionProvider.suggest(names, builder);
+    };
+
+    /** /liminal go <слот или пак с уровнем> */
+    private static int goLevel(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {
+        CommandSourceStack source = ctx.getSource();
+        source.getPlayerOrException();
+        String arg = StringArgumentType.getString(ctx, "slot");
+        String slot;
+        String dimension;
+        if (SLOTS.contains(arg)) {
+            slot = arg;
+            dimension = CustomLiminalEngine.MOD_ID + ":" + arg;
+        } else {
+            PackLevels.Entry level = PackLevels.byPack(arg);
+            if (level == null) {
+                return fail(source, "Нет такого слота или пака с уровнем: " + arg);
+            }
+            slot = level.slot();
+            dimension = level.dimension();
+        }
+        net.minecraft.resources.Identifier dimId = net.minecraft.resources.Identifier.tryParse(dimension);
+        MinecraftServer server = source.getServer();
+        ServerLevel target = dimId == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, dimId));
+        if (target == null) {
+            return fail(source, "Измерения '" + dimension + "' в этом мире нет. Пак должен быть включён при создании мира (Датапаки)");
+        }
+
+        BlockPos spawn;
+        try {
+            spawn = LevelManager.forSlot(slot).spawnPos();
+        } catch (IOException e) {
+            return fail(source, "Не удалось подготовить уровень: " + e.getMessage());
+        }
+
+        int cx = spawn.getX() >> 4;
+        int cz = spawn.getZ() >> 4;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                target.getChunk(cx + dx, cz + dz);
+            }
+        }
+        server.getCommands().performPrefixedCommand(source, "execute in " + dimension
+            + " run tp @s " + (spawn.getX() + 0.5) + " " + spawn.getY() + " " + (spawn.getZ() + 0.5));
+        return 1;
     }
 
     private static int go(CommandContext<CommandSourceStack> ctx) throws CommandSyntaxException {

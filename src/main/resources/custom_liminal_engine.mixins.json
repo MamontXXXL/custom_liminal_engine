@@ -3,7 +3,8 @@
 	"package": "com.liminal.engine.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
-		"ExampleMixin"
+		"ExampleMixin",
+		"PackRepositoryMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

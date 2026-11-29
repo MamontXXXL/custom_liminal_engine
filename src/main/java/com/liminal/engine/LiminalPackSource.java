@@ -10,6 +10,7 @@ import net.minecraft.server.packs.PackSelectionConfig;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.Pack;
 import net.minecraft.server.packs.repository.PackSource;
+import net.minecraft.server.packs.repository.RepositorySource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -18,8 +19,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 
-/** Отдаёт Майнкрафту папки liminal/packs/<пак>/ как всегда включённые паки. */
+/** Отдаёт Майнкрафту папки liminal/packs/<пак>/: ресурсы всегда включены, датапак включается при создании мира. */
 public final class LiminalPackSource {
+    /** Источник data-паков (датапаков) для серверного репозитория и экрана создания мира. */
+    public static final RepositorySource DATA = consumer -> load(PackType.SERVER_DATA, consumer);
+
     private LiminalPackSource() {
     }
 
@@ -55,10 +59,10 @@ public final class LiminalPackSource {
                     }
                 };
                 Pack pack = Pack.readMetaAndCreate(
-                    info, supplier, type, new PackSelectionConfig(true, Pack.Position.TOP, false));
+                    info, supplier, type, new PackSelectionConfig(type == PackType.CLIENT_RESOURCES, Pack.Position.TOP, false));
                 if (pack != null) {
                     consumer.accept(pack);
-                    CustomLiminalEngine.LOGGER.info("Пак подключён как ресурсы: {}", name);
+                    CustomLiminalEngine.LOGGER.info("Пак подключён ({}): {}", type == PackType.CLIENT_RESOURCES ? "ресурсы" : "данные", name);
                 } else {
                     CustomLiminalEngine.LOGGER.warn("Пак {}: Майнкрафт не принял метаданные", name);
                 }

@@ -103,7 +103,7 @@ public final class LevelManager {
     private LevelManager(String slot) throws IOException {
         Path root = FabricLoader.getInstance().getGameDir().resolve("liminal");
         Settings settings = Settings.load(root.resolve("settings.json"));
-        this.pack = settings.dimensions.getOrDefault(slot, settings.activePack);
+        this.pack = slot.startsWith("pack:") ? slot.substring(5) : settings.dimensions.getOrDefault(slot, settings.activePack);
         Path packDir = Packs.packDir(root, pack);
         this.modulesDir = packDir.resolve("modules");
         LevelConfig config = LevelConfig.load(packDir.resolve("level.json"));
@@ -134,7 +134,7 @@ public final class LevelManager {
         this.fillHeight = maxHeight;
 
         // Сохранённая раскладка этого измерения (если пак тот же)
-        this.layoutFile = server.getWorldPath(LevelResource.ROOT).resolve("liminal").resolve(slot + ".json");
+        this.layoutFile = server.getWorldPath(LevelResource.ROOT).resolve("liminal").resolve(slot.replace(':', '_') + ".json");
         GrowthGenerator.SavedState saved = null;
         if (Files.exists(layoutFile)) {
             try {

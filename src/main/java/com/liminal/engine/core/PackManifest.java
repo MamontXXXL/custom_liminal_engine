@@ -15,6 +15,18 @@ public class PackManifest {
     public String namespace = "";
     public String name = "";
     public String version = "1.0.0";
+    /** Если задано, пак строит свой уровень: имя измерения (a-z, 0-9, _), например "level_0". */
+    public String level = "";
+    /** Музыка уровня пака (играет игроку, пока он на этом уровне). */
+    public Music music = null;
+
+    public static class Music {
+        /** id звукового события из sounds.json пака, например "backrooms:theme". */
+        public String sound = "";
+        /** Длина трека в секундах: через столько он запускается заново. 0 = сыграть один раз. */
+        public int length = 0;
+        public float volume = 1.0f;
+    }
 
     public static PackManifest load(Path file) throws IOException {
         try {
@@ -26,6 +38,7 @@ public class PackManifest {
             if (manifest.namespace == null) manifest.namespace = "";
             if (manifest.name == null) manifest.name = "";
             if (manifest.version == null) manifest.version = "1.0.0";
+            if (manifest.level == null) manifest.level = "";
             return manifest;
         } catch (JsonParseException e) {
             throw new IOException("pack.json повреждён: " + e.getMessage(), e);

@@ -21,7 +21,7 @@ import java.util.stream.Stream;
 public final class ContentScanner {
 
     /** Типы блоков, которые мод уже умеет (остальные пока считаются как simple). */
-    public static final Set<String> KNOWN_BLOCK_TYPES = Set.of("simple", "directional");
+    public static final Set<String> KNOWN_BLOCK_TYPES = Set.of("simple", "directional", "stairs", "portal");
 
     public static final class Result {
         public final String pack;

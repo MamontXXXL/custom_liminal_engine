@@ -56,6 +56,7 @@ public final class ContentLoader {
                     CustomLiminalEngine.LOGGER.warn("Пак {}: некорректный namespace, пропущен", name);
                     continue;
                 }
+                PackLevels.register(dir, name, manifest);
                 List<Item> packItems = new ArrayList<>();
                 total += registerBlocks(dir.resolve("content").resolve("blocks"), dir.resolve("assets").resolve(manifest.namespace), manifest.namespace, packItems);
                 if (!packItems.isEmpty()) {
@@ -88,11 +89,11 @@ public final class ContentLoader {
                 }
                 JsonObject json = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
                 String type = str(json, "type", "simple");
-                if (!type.equals("simple") && !type.equals("directional") && !type.equals("stairs")) {
+                if (!type.equals("simple") && !type.equals("directional") && !type.equals("stairs") && !type.equals("portal") && !type.equals("trigger")) {
                     CustomLiminalEngine.LOGGER.info("Блок {}:{}: тип '{}' пока не поддерживается, пропущен", namespace, blockName, type);
                     continue;
                 }
-                if (registerBlock(namespace, blockName, type, json, assetsNs, out)) {
+                if (registerBlock(namespace, blockName, type, json, assetsNs, blocksDir.getParent().getParent(), out)) {
                     count++;
                 }
             } catch (RuntimeException e) {
@@ -103,7 +104,7 @@ public final class ContentLoader {
     }
 
     private static boolean registerBlock(String namespace, String name, String type, JsonObject json,
-                                         Path assetsNs, List<Item> out) {
+                                         Path assetsNs, Path packDir, List<Item> out) {
         Identifier id = Identifier.fromNamespaceAndPath(namespace, name);
         if (BuiltInRegistries.BLOCK.containsKey(id)) {
             CustomLiminalEngine.LOGGER.warn("Блок {} уже зарегистрирован, пропущен", id);
@@ -132,6 +133,8 @@ public final class ContentLoader {
                 block = new LiminalDirectionalBlock(props, opposite, shapes == null ? java.util.Map.of() : shapes);
             }
             case "stairs" -> block = new StairBlock(Blocks.STONE.defaultBlockState(), props);
+            case "portal" -> block = new LiminalPortalBlock(props, str(json, "target", ""));
+            case "trigger" -> block = new LiminalTriggerBlock(props, parseActions(json));
             default -> block = new Block(props);
         }
         block = Registry.register(BuiltInRegistries.BLOCK, blockKey, block);
@@ -140,7 +143,40 @@ public final class ContentLoader {
         Item item = Registry.register(BuiltInRegistries.ITEM, itemKey,
             new BlockItem(block, new Item.Properties().setId(itemKey).useBlockDescriptionPrefix()));
         out.add(item);
+        writeLootTable(packDir, namespace, name);
         return true;
+    }
+
+    /** Создаёт лут-таблицу «блок выпадает сам» в data пака, если её там ещё нет (свою можно положить вручную). */
+    private static void writeLootTable(Path packDir, String namespace, String name) {
+        Path file = packDir.resolve("data").resolve(namespace).resolve("loot_table").resolve("blocks").resolve(name + ".json");
+        if (Files.exists(file)) {
+            return;
+        }
+        String json = "{\n  \"type\": \"minecraft:block\",\n  \"pools\": [\n    {\n      \"rolls\": 1,\n"
+            + "      \"bonus_rolls\": 0,\n      \"conditions\": [ { \"condition\": \"minecraft:survives_explosion\" } ],\n"
+            + "      \"entries\": [ { \"type\": \"minecraft:item\", \"name\": \"" + namespace + ":" + name + "\" } ]\n    }\n  ],\n"
+            + "  \"random_sequence\": \"" + namespace + ":blocks/" + name + "\"\n}\n";
+        try {
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, json);
+        } catch (IOException e) {
+            CustomLiminalEngine.LOGGER.warn("Не удалось создать лут-таблицу для {}:{}: {}", namespace, name, e.getMessage());
+        }
+    }
+
+    private static List<LiminalTriggerBlock.Action> parseActions(JsonObject json) {
+        List<LiminalTriggerBlock.Action> actions = new ArrayList<>();
+        JsonElement arr = json.get("actions");
+        if (arr != null && arr.isJsonArray()) {
+            for (JsonElement e : arr.getAsJsonArray()) {
+                if (e.isJsonObject()) {
+                    JsonObject o = e.getAsJsonObject();
+                    actions.add(new LiminalTriggerBlock.Action(str(o, "do", ""), str(o, "text", ""), str(o, "sound", "")));
+                }
+            }
+        }
+        return actions;
     }
 
     private static String str(JsonObject o, String key, String def) {
